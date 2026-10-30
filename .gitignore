@@ -1,0 +1,42 @@
+# Python environments and packaging
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Tests, tools, caches, temporary files and logs
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log
+*.tmp
+*.temp
+*.swp
+*~
+*.bak
+
+# Secrets and local configuration
+.env
+.env.*
+*.env
+*.pem
+*.key
+secrets/
+opencode.json
+opencode.jsonc
+
+# Generated images and private evidence
+generated-image-*.png
+*.png
+*.jpg
+*.jpeg
+*.webp
+evidencias/
+captures/
+capturas/
