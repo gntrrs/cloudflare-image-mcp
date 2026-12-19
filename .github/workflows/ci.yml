@@ -1,0 +1,195 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Linux / Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    env:
+      CLOUDFLARE_IMAGE_MCP_DISABLE_INFERENCE: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install FFmpeg
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+          command -v ffmpeg
+          command -v ffprobe
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip build
+          python -m pip install -e '.[dev]'
+
+      - name: Run offline test suite
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/pytest.xml"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          root = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "pytest.xml").getroot()
+          suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+          totals = {
+              key: sum(int(suite.get(key, "0")) for suite in suites)
+              for key in ("tests", "failures", "errors", "skipped")
+          }
+          assert totals["tests"] >= 63, totals
+          assert totals["failures"] == totals["errors"] == totals["skipped"] == 0, totals
+          print(f"Offline tests: {totals['tests']} passed, 0 skipped")
+          PY
+
+      - name: Build distributions
+        run: |
+          set -euo pipefail
+          python -m build --outdir dist
+
+      - name: Validate distribution contents
+        run: |
+          python - <<'PY'
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          dist = Path("dist")
+          sdists = list(dist.glob("cloudflare_image_mcp-0.2.0.tar.gz"))
+          wheels = list(dist.glob("cloudflare_image_mcp-0.2.0-py3-none-any.whl"))
+          assert len(sdists) == 1 and len(wheels) == 1, (sdists, wheels)
+
+          with tarfile.open(sdists[0]) as archive:
+              sdist_files = {
+                  member.name.split("/", 1)[1]
+                  for member in archive.getmembers()
+                  if member.isfile()
+              }
+          expected_sdist = {
+              "CHANGELOG.md",
+              "LICENSE",
+              "README.md",
+              "pyproject.toml",
+              "server.py",
+              "cloudflare_image_mcp/rates.json",
+              "docs/demo.gif",
+              "tests/conftest.py",
+              "tests/test_media.py",
+          }
+          assert expected_sdist <= sdist_files, sorted(expected_sdist - sdist_files)
+
+          with zipfile.ZipFile(wheels[0]) as archive:
+              wheel_files = set(archive.namelist())
+              metadata_name = "cloudflare_image_mcp-0.2.0.dist-info/METADATA"
+              metadata = archive.read(metadata_name)
+          assert all(
+              name.startswith(("cloudflare_image_mcp/", "cloudflare_image_mcp-0.2.0.dist-info/"))
+              for name in wheel_files
+          ), sorted(wheel_files)
+          assert "cloudflare_image_mcp/rates.json" in wheel_files
+          assert "cloudflare_image_mcp-0.2.0.dist-info/licenses/LICENSE" in wheel_files
+          assert b"License-Expression: MIT" in metadata
+
+          for path in sdist_files | wheel_files:
+              assert not path.endswith((".env", ".pem", ".key", ".manifest.json")), path
+          print("sdist and wheel inventories verified")
+          PY
+
+      - name: Validate wheel installation and offline MCP startup
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install \
+            dist/cloudflare_image_mcp-0.2.0-py3-none-any.whl
+          mkdir -p "$RUNNER_TEMP/empty-home" "$RUNNER_TEMP/smoke"
+          cd "$RUNNER_TEMP/smoke"
+          timeout --kill-after=3s 25s env \
+            HOME="$RUNNER_TEMP/empty-home" \
+            CLOUDFLARE_CREDENTIALS_PATH="$RUNNER_TEMP/missing.env" \
+            CLOUDFLARE_IMAGE_MCP_DISABLE_INFERENCE=1 \
+            PYTHONDONTWRITEBYTECODE=1 \
+            "$RUNNER_TEMP/wheel-venv/bin/python" - <<'PY'
+          import asyncio
+          import os
+          import sys
+          from importlib.metadata import version
+          from pathlib import Path
+
+          from mcp import ClientSession, StdioServerParameters
+          from mcp.client.stdio import stdio_client
+
+          from cloudflare_image_mcp import __version__
+          from cloudflare_image_mcp.pricing import RATES
+
+          assert version("cloudflare-image-mcp") == __version__ == "0.2.0"
+          assert RATES["as_of"] == "2026-12-18"
+
+          expected_tools = {
+              "generate_image",
+              "list_models",
+              "estimate_cost",
+              "generate_video",
+              "get_video_status",
+              "recover_video",
+              "get_manifest",
+          }
+
+          async def check(command, args):
+              params = StdioServerParameters(
+                  command=command,
+                  args=args,
+                  env={
+                      "HOME": os.environ["HOME"],
+                      "CLOUDFLARE_CREDENTIALS_PATH": os.environ["CLOUDFLARE_CREDENTIALS_PATH"],
+                      "CLOUDFLARE_IMAGE_MCP_DISABLE_INFERENCE": "1",
+                      "PYTHONDONTWRITEBYTECODE": "1",
+                  },
+              )
+              async with asyncio.timeout(10), stdio_client(params) as (reader, writer):
+                  async with ClientSession(reader, writer) as session:
+                      await session.initialize()
+                      listing = await session.list_tools()
+                      assert {tool.name for tool in listing.tools} == expected_tools
+                      result = await session.call_tool(
+                          "estimate_cost",
+                          {"model": "flux-2-klein-4b", "width": 512, "height": 512},
+                      )
+                      assert not result.is_error, result
+                      assert result.structured_content["estimated_neurons"] == 26.05
+
+          async def main():
+              script = Path(sys.executable).with_name("cloudflare-image-mcp")
+              assert script.is_file()
+              await check(str(script), [])
+              await check(sys.executable, ["-m", "cloudflare_image_mcp.server"])
+
+          asyncio.run(main())
+          PY
