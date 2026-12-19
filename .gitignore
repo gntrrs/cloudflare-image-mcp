@@ -31,12 +31,17 @@ secrets/
 opencode.json
 opencode.jsonc
 
-# Generated images and private evidence
+# Generated media, private job state and evidence
 generated-image-*.png
 *.png
 *.jpg
 *.jpeg
 *.webp
+*.mp4
+*.gif
+!/docs/demo.gif
+*.manifest.json
+.cloudflare-media-jobs/
 evidencias/
 captures/
 capturas/

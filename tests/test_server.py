@@ -1,5 +1,6 @@
 import base64
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -60,15 +61,20 @@ class FakeResponse:
             return json.loads(self.text)
         return self._body
 
+    async def aiter_bytes(self, chunk_size):
+        yield self.text.encode()
+
 
 class FakeClient:
     def __init__(self, response: FakeResponse):
         self.response = response
         self.requests: list[tuple[str, dict]] = []
 
-    async def post(self, url: str, **kwargs):
+    @asynccontextmanager
+    async def stream(self, method: str, url: str, **kwargs):
+        assert method == "POST"
         self.requests.append((url, kwargs))
-        return self.response
+        yield self.response
 
     async def aclose(self):
         return None
@@ -157,15 +163,19 @@ def test_resolve_output_path_security(tmp_path):
 
 def test_project_root_uses_cwd_or_environment_override(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("CLOUDFLARE_IMAGE_MCP_ROOT", raising=False)
     assert project_root() == tmp_path
+    assert resolve_output_path("from-cwd.png").parent == tmp_path
 
     override = tmp_path / "explicit-root"
     monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_ROOT", str(override))
     assert project_root() == override
     output = resolve_output_path("nested/image.png")
-    assert output == (override / "nested/image.png").resolve()
+    assert output == override / "nested/image.png"
     assert output.parent.is_dir()
+
+    output_override = tmp_path / "output-root"
+    monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_OUTPUT_ROOT", str(output_override))
+    assert resolve_output_path("output.png").parent == output_override
 
 
 @pytest.mark.asyncio
@@ -235,7 +245,7 @@ async def test_call_cloudflare_data_uri_and_error():
 
     err_response = FakeResponse(400, {"success": False, "errors": [{"message": "bad param"}]})
     err_client = FakeClient(err_response)
-    with pytest.raises(CloudflareError, match="bad param"):
+    with pytest.raises(CloudflareError, match="HTTP 400"):
         await _call_cloudflare(
             "flux-1-schnell",
             "p",
@@ -266,6 +276,7 @@ async def test_call_cloudflare_data_uri_and_error():
 
 @pytest.mark.asyncio
 async def test_generate_image_tool_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_LEGACY_AUTO_APPROVE_USD", "0.01")
     monkeypatch.setenv("CLOUDFLARE_CREDENTIALS_PATH", str(tmp_path / "cf.env"))
     monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_ROOT", str(tmp_path / "project"))
     (tmp_path / "cf.env").write_text(
@@ -301,6 +312,7 @@ async def test_generate_image_tool_end_to_end(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generate_image_tool_flux_schnell(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_LEGACY_AUTO_APPROVE_USD", "0.01")
     monkeypatch.setenv("CLOUDFLARE_CREDENTIALS_PATH", str(tmp_path / "cf.env"))
     monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_ROOT", str(tmp_path / "project"))
     (tmp_path / "cf.env").write_text(
@@ -327,6 +339,7 @@ async def test_generate_image_tool_flux_schnell(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_generate_image_converts_jpeg_to_png(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_LEGACY_AUTO_APPROVE_USD", "0.01")
     monkeypatch.setenv("CLOUDFLARE_CREDENTIALS_PATH", str(tmp_path / "cf.env"))
     monkeypatch.setenv("CLOUDFLARE_IMAGE_MCP_ROOT", str(tmp_path / "project"))
     (tmp_path / "cf.env").write_text(

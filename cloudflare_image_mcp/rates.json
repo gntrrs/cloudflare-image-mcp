@@ -1,0 +1,22 @@
+{
+  "as_of": "2026-12-18",
+  "currency": "USD",
+  "workers": {
+    "usd_per_neuron": "0.000011",
+    "free_neurons_per_day": 10000
+  },
+  "gateway": {
+    "unified_credit_purchase_fee": "0.05"
+  },
+  "models": {
+    "flux-1-schnell": {"unit": "neurons", "tile": "4.80", "step": "9.60"},
+    "flux-2-klein-4b": {"unit": "neurons", "input_tile": "5.37", "output_tile": "26.05"},
+    "flux-2-klein-9b": {"unit": "neurons", "output_first_mp": "1363.64", "output_extra_mp": "181.82", "input_mp": "181.82"},
+    "flux-2-dev": {"unit": "neurons", "input_tile_per_step": "18.75", "output_tile_per_step": "37.50"},
+    "ltx-2-3-fast": {"unit": "USD/second", "720p": "0.03", "1080p": "0.06", "2k": "0.12", "4k": "0.24"},
+    "ltx-2-3-pro": {"unit": "USD/second", "720p": "0.04", "1080p": "0.08", "2k": "0.16", "4k": "0.32"},
+    "ltx-2-5-fast": {"unit": "USD/second", "720p": "0.09", "1080p": "0.15", "2k": "0.19", "4k": "0.37"},
+    "kling-v4": {"unit": "USD/second", "720p": "0.157", "1080p": "0.235"},
+    "kling-v4-flash": {"unit": "USD/second", "720p": "0.094"}
+  }
+}

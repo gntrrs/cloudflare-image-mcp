@@ -1,3 +1,3 @@
-"""Local MCP server for Cloudflare Workers AI image generation."""
+"""Local MCP server for Cloudflare image and video generation."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -1,0 +1,4 @@
+include server.py
+include CHANGELOG.md
+include docs/demo.gif
+recursive-include tests *.py
